@@ -166,6 +166,8 @@ pub struct Overlay {
     shot_flight: Option<ContainerVisual>,
     /// What is being dragged out of the stash.
     held: Option<Held>,
+    /// Offset applied to the settings sheet from its centered position, in interface units.
+    pub sheet_offset: (f32, f32),
     region: Vec<(i32, i32, i32, i32, i32)>,
     pub side: Side,
     /// The pill is out without the others, so it takes the middle of the screen.
@@ -230,6 +232,7 @@ impl Overlay {
             fading_drags: vec![],
             shot_flight: None,
             held: None,
+            sheet_offset: (0.0, 0.0),
             region: vec![],
             side: Side::Here,
             alone: false,
@@ -407,9 +410,11 @@ impl Overlay {
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
+        let sheet_offset = self.sheet_offset;
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Settings(_) => Self::settings_rect(cx.ctx, s, sheet_offset).0,
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -455,6 +460,28 @@ impl Overlay {
         }
         self.mask(st);
         Ok(())
+    }
+
+    /// Position the settings sheet shifted from center and clamped inside the screen.
+    fn settings_rect(ctx: Ctx, size: (f32, f32), offset: (f32, f32)) -> (Rect, (f32, f32)) {
+        let base = layout::middle(ctx, size);
+        let x = (base.x + offset.0).clamp(layout::MARGIN, (ctx.w - base.w - layout::MARGIN).max(layout::MARGIN)).round();
+        let y = (base.y + offset.1).clamp(layout::MARGIN, (ctx.h - base.h - layout::MARGIN).max(layout::MARGIN)).round();
+        (rect(x, y, base.w, base.h), (x - base.x, y - base.y))
+    }
+
+    /// Move the open settings sheet without spring lag and keep the click mask in sync.
+    pub fn move_settings(&mut self, st: &State, motion: Motion, offset: (f32, f32)) {
+        let Some(s) = self.sheet.as_mut().filter(|s| matches!(s.what, What::Settings(_))) else { return };
+        let (r, clamped) = Self::settings_rect(self.ctx, (s.rect.w, s.rect.h), offset);
+        self.sheet_offset = clamped;
+        if r == s.rect {
+            return;
+        }
+        let what = s.what.clone();
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let _ = s.update(&cx, &what, r, 0, None);
+        self.mask(st);
     }
 
     /// The picture of a carried window, if any of it is on this screen.
